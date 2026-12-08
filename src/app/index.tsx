@@ -17,18 +17,21 @@ import {
   cambiarEstadoReporte,
   crearReporte,
   eliminarReporte,
-  listarReportes,
+  listarReportesPorCategoria,
   validarReporte,
+  type CategoriaReporte,
   type Reporte,
 } from '@/db/reportes';
 
-const categorias = ['Basura', 'Agua', 'Aire', 'Ruido', 'Otro'];
+const categorias: CategoriaReporte[] = ['Todas', 'Basura', 'Agua', 'Aire', 'Ruido', 'Otro'];
+const categoriasFormulario = categorias.filter((opcion) => opcion !== 'Todas');
 
 export default function ReportesScreen() {
   const db = useSQLiteContext();
   const [reportes, setReportes] = useState<Reporte[]>([]);
   const [titulo, setTitulo] = useState('');
-  const [categoria, setCategoria] = useState(categorias[0]);
+  const [categoria, setCategoria] = useState<CategoriaReporte>('Basura');
+  const [filtro, setFiltro] = useState<CategoriaReporte>('Todas');
   const [barrio, setBarrio] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [cargando, setCargando] = useState(true);
@@ -37,7 +40,7 @@ export default function ReportesScreen() {
   const cargar = useCallback(async () => {
     setCargando(true);
     try {
-      const lista = await listarReportes(db);
+      const lista = await listarReportesPorCategoria(db, filtro);
       setReportes(lista);
       setError(null);
     } catch (e) {
@@ -45,7 +48,7 @@ export default function ReportesScreen() {
     } finally {
       setCargando(false);
     }
-  }, [db]);
+  }, [db, filtro]);
 
   useFocusEffect(
     useCallback(() => {
@@ -121,7 +124,7 @@ export default function ReportesScreen() {
 
             <Text style={styles.etiqueta}>Categoría</Text>
             <View style={styles.categorias}>
-              {categorias.map((opcion) => {
+              {categoriasFormulario.map((opcion) => {
                 const seleccionada = categoria === opcion;
                 return (
                   <Pressable
@@ -167,14 +170,50 @@ export default function ReportesScreen() {
               )}
             </Pressable>
           </View>
-          <Text style={styles.tituloLista}>Reportes de la comunidad</Text>
+
+          <View style={styles.encabezadoLista}>
+            <View>
+              <Text style={styles.tituloLista}>Reportes de la comunidad</Text>
+              <Text style={styles.cantidad}>
+                {reportes.length} {reportes.length === 1 ? 'reporte encontrado' : 'reportes encontrados'}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.filtros} accessibilityLabel="Filtrar reportes por categoría">
+            {categorias.map((opcion) => {
+              const seleccionada = filtro === opcion;
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: seleccionada }}
+                  key={opcion}
+                  onPress={() => setFiltro(opcion)}
+                  style={[styles.chipFiltro, seleccionada && styles.chipFiltroSeleccionado]}
+                >
+                  <Text
+                    style={[
+                      styles.textoChipFiltro,
+                      seleccionada && styles.textoChipFiltroSeleccionado,
+                    ]}
+                  >
+                    {opcion}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {error ? <Text style={styles.errorLista}>{error}</Text> : null}
         </View>
       }
       ListEmptyComponent={
         cargando ? (
           <ActivityIndicator color={Colores.primario} style={styles.cargando} />
         ) : (
-          <Text style={styles.vacio}>Todavía no hay reportes. ¡Crea el primero!</Text>
+          <Text style={styles.vacio}>
+            {filtro === 'Todas'
+              ? 'Todavía no hay reportes. ¡Crea el primero!'
+              : `Aún no hay reportes de ${filtro}. Puedes elegir otra categoría.`}
+          </Text>
         )
       }
       renderItem={({ item }) => (
@@ -199,14 +238,16 @@ const styles = StyleSheet.create({
   },
   encabezado: {
     color: Colores.texto,
-    fontSize: 26,
+    fontSize: 29,
     fontWeight: '800',
+    letterSpacing: -0.5,
   },
   subtitulo: {
     color: Colores.textoSuave,
     fontSize: 15,
+    lineHeight: 21,
     marginBottom: 18,
-    marginTop: 4,
+    marginTop: 5,
   },
   formulario: {
     backgroundColor: Colores.tarjeta,
@@ -262,9 +303,56 @@ const styles = StyleSheet.create({
   textoChipSeleccionado: {
     color: '#FFFFFF',
   },
+  encabezadoLista: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  tituloLista: {
+    color: Colores.texto,
+    fontSize: 19,
+    fontWeight: '700',
+  },
+  cantidad: {
+    color: Colores.textoSuave,
+    fontSize: 13,
+    marginTop: 3,
+  },
+  filtros: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 14,
+  },
+  chipFiltro: {
+    backgroundColor: Colores.tarjeta,
+    borderColor: Colores.borde,
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+  },
+  chipFiltroSeleccionado: {
+    backgroundColor: Colores.primario,
+    borderColor: Colores.primario,
+  },
+  textoChipFiltro: {
+    color: Colores.textoSuave,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  textoChipFiltroSeleccionado: {
+    color: '#FFFFFF',
+  },
   error: {
     color: Colores.error,
     fontSize: 14,
+  },
+  errorLista: {
+    color: Colores.error,
+    fontSize: 14,
+    marginBottom: 10,
   },
   botonGuardar: {
     alignItems: 'center',
@@ -282,19 +370,18 @@ const styles = StyleSheet.create({
   botonPresionado: {
     opacity: 0.7,
   },
-  tituloLista: {
-    color: Colores.texto,
-    fontSize: 19,
-    fontWeight: '700',
-    marginBottom: 12,
-  },
   cargando: {
     marginTop: 20,
   },
   vacio: {
+    backgroundColor: Colores.tarjeta,
+    borderColor: Colores.borde,
+    borderRadius: 14,
+    borderWidth: 1,
     color: Colores.textoSuave,
     fontSize: 14,
-    paddingVertical: 16,
+    lineHeight: 21,
+    padding: 18,
     textAlign: 'center',
   },
 });
