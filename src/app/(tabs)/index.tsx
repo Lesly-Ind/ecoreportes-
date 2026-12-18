@@ -2,17 +2,21 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Image,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 
 import ReporteItem from '@/components/ReporteItem';
 import { Colores } from '@/constants/colores';
+import { useSesion } from '@/context/SesionContext';
 import {
   cambiarEstadoReporte,
   crearReporte,
@@ -22,12 +26,14 @@ import {
   type CategoriaReporte,
   type Reporte,
 } from '@/db/reportes';
+import { borrarFoto, guardarFoto } from '@/storage/fotos';
 
 const categorias: CategoriaReporte[] = ['Todas', 'Basura', 'Agua', 'Aire', 'Ruido', 'Otro'];
 const categoriasFormulario = categorias.filter((opcion) => opcion !== 'Todas');
 
 export default function ReportesScreen() {
   const db = useSQLiteContext();
+  const { usuario } = useSesion();
   const [reportes, setReportes] = useState<Reporte[]>([]);
   const [titulo, setTitulo] = useState('');
   const [categoria, setCategoria] = useState<CategoriaReporte>('Basura');
@@ -36,19 +42,53 @@ export default function ReportesScreen() {
   const [error, setError] = useState<string | null>(null);
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
+  const [foto, setFoto] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const [seleccionandoFoto, setSeleccionandoFoto] = useState(false);
+  const usuarioId = usuario?.id;
+
+  const seleccionarFoto = async (camara: boolean) => {
+    if (seleccionandoFoto || guardando) return;
+    setSeleccionandoFoto(true);
+    setError(null);
+    try {
+      if (camara && Platform.OS !== 'web') {
+        const permiso = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permiso.granted) {
+          setError('Se necesita permiso de cámara. Puedes habilitarlo en los ajustes del dispositivo.');
+          return;
+        }
+      }
+      const opciones: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.85 };
+      const resultado = camara
+        ? await ImagePicker.launchCameraAsync(opciones)
+        : await ImagePicker.launchImageLibraryAsync(opciones);
+      if (!resultado.canceled && resultado.assets[0]) {
+        setFoto(resultado.assets[0]);
+      }
+    } catch (e) {
+      setError('No se pudo abrir la fotografía. ' + String(e));
+    } finally {
+      setSeleccionandoFoto(false);
+    }
+  };
 
   const cargar = useCallback(async () => {
+    if (usuarioId === undefined) {
+      setReportes([]);
+      setCargando(false);
+      return;
+    }
     setCargando(true);
     try {
-      const lista = await listarReportesPorCategoria(db, filtro);
+      const lista = await listarReportesPorCategoria(db, usuarioId, filtro);
       setReportes(lista);
       setError(null);
     } catch (e) {
-      setError(`No se pudieron cargar los reportes. ${String(e)}`);
+      setError('No se pudieron cargar los reportes. ' + String(e));
     } finally {
       setCargando(false);
     }
-  }, [db, filtro]);
+  }, [db, filtro, usuarioId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -57,6 +97,7 @@ export default function ReportesScreen() {
   );
 
   const guardar = async () => {
+    if (usuarioId === undefined) return;
     const datos = { titulo, categoria, barrio };
     const errorValidacion = validarReporte(datos);
     if (errorValidacion) {
@@ -66,34 +107,48 @@ export default function ReportesScreen() {
 
     setGuardando(true);
     setError(null);
+    let fotoGuardada: string | null = null;
     try {
-      await crearReporte(db, datos);
+      if (foto) {
+        fotoGuardada = await guardarFoto(foto.uri, foto.fileName ?? foto.uri);
+      }
+      await crearReporte(db, usuarioId, { ...datos, foto_uri: fotoGuardada });
+      fotoGuardada = null;
       setTitulo('');
+      setFoto(null);
       await cargar();
     } catch (e) {
-      setError(`No se pudo guardar el reporte. ${String(e)}`);
+      if (fotoGuardada) {
+        await borrarFoto(fotoGuardada).catch(() => {});
+      }
+      setError('No se pudo guardar el reporte. ' + String(e));
     } finally {
       setGuardando(false);
     }
   };
 
   const actualizarEstado = async (reporte: Reporte) => {
+    if (usuarioId === undefined) return;
     setError(null);
     try {
-      await cambiarEstadoReporte(db, reporte.id, !reporte.resuelto);
+      await cambiarEstadoReporte(db, reporte.id, usuarioId, !reporte.resuelto);
       await cargar();
     } catch (e) {
-      setError(`No se pudo actualizar el reporte. ${String(e)}`);
+      setError('No se pudo actualizar el reporte. ' + String(e));
     }
   };
 
   const borrar = async (reporte: Reporte) => {
+    if (usuarioId === undefined) return;
     setError(null);
     try {
-      await eliminarReporte(db, reporte.id);
+      await eliminarReporte(db, reporte.id, usuarioId);
+      if (reporte.foto_uri) {
+        await borrarFoto(reporte.foto_uri).catch(() => {});
+      }
       await cargar();
     } catch (e) {
-      setError(`No se pudo eliminar el reporte. ${String(e)}`);
+      setError('No se pudo eliminar el reporte. ' + String(e));
     }
   };
 
@@ -153,10 +208,50 @@ export default function ReportesScreen() {
               value={barrio}
             />
 
+            <Text style={styles.etiqueta}>Fotografía (opcional)</Text>
+            <View style={styles.botonesFoto}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={seleccionandoFoto || guardando}
+                onPress={() => void seleccionarFoto(false)}
+                style={({ pressed }) => [styles.botonFoto, pressed && styles.botonPresionado]}
+              >
+                <Text style={styles.textoBotonFoto}>
+                  {foto ? 'Cambiar fotografía' : 'Seleccionar fotografía'}
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                disabled={seleccionandoFoto || guardando}
+                onPress={() => void seleccionarFoto(true)}
+                style={({ pressed }) => [styles.botonFoto, pressed && styles.botonPresionado]}
+              >
+                <Text style={styles.textoBotonFoto}>Tomar fotografía</Text>
+              </Pressable>
+            </View>
+            {foto ? (
+              <View style={styles.vistaFoto}>
+                <Image
+                  accessibilityLabel="Vista previa de la fotografía"
+                  source={{ uri: foto.uri }}
+                  resizeMode="contain"
+                  style={styles.fotoPrevia}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={guardando || seleccionandoFoto}
+                  onPress={() => setFoto(null)}
+                  style={styles.quitarFoto}
+                >
+                  <Text style={styles.textoQuitarFoto}>Eliminar fotografía</Text>
+                </Pressable>
+              </View>
+            ) : null}
+
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <Pressable
               accessibilityRole="button"
-              disabled={guardando}
+              disabled={guardando || seleccionandoFoto}
               onPress={() => void guardar()}
               style={({ pressed }) => [
                 styles.botonGuardar,
@@ -212,7 +307,7 @@ export default function ReportesScreen() {
           <Text style={styles.vacio}>
             {filtro === 'Todas'
               ? 'Todavía no hay reportes. ¡Crea el primero!'
-              : `Aún no hay reportes de ${filtro}. Puedes elegir otra categoría.`}
+              : 'Aún no hay reportes de ' + filtro + '. Puedes elegir otra categoría.'}
           </Text>
         )
       }
@@ -278,6 +373,42 @@ const styles = StyleSheet.create({
     fontSize: 15,
     minHeight: 46,
     paddingHorizontal: 12,
+  },
+  botonesFoto: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  botonFoto: {
+    borderColor: Colores.borde,
+    borderRadius: 10,
+    borderWidth: 1,
+    justifyContent: 'center',
+    minHeight: 44,
+    paddingHorizontal: 12,
+  },
+  textoBotonFoto: {
+    color: Colores.primario,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  vistaFoto: {
+    gap: 6,
+  },
+  fotoPrevia: {
+    backgroundColor: Colores.fondo,
+    borderRadius: 10,
+    height: 180,
+    width: '100%',
+  },
+  quitarFoto: {
+    alignSelf: 'flex-start',
+    paddingVertical: 8,
+  },
+  textoQuitarFoto: {
+    color: Colores.error,
+    fontSize: 14,
+    fontWeight: '600',
   },
   categorias: {
     flexDirection: 'row',

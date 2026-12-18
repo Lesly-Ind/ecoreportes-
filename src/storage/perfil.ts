@@ -1,38 +1,82 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// AsyncStorage guarda pares clave → texto. Usamos un prefijo para ordenar las claves.
-const CLAVE_PERFIL = '@ecoreporte/perfil';
+const CLAVE_ANTIGUA = '@ecoreporte/perfil';
+const CLAVE_MIGRACION = '@ecoreporte/perfil_migrado_a_usuario';
 
 export type Perfil = {
-  nombre: string;
   barrio: string;
-  correo: string;
 };
 
-export const PERFIL_VACIO: Perfil = { nombre: '', barrio: '', correo: '' };
+export const PERFIL_VACIO: Perfil = { barrio: '' };
 
-export function validarPerfil(p: Perfil): string | null {
-  if (p.nombre.trim().length < 3) return 'El nombre debe tener al menos 3 caracteres.';
-  if (p.correo.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.correo.trim()))
-    return 'El correo no tiene un formato válido.';
+function clavePerfil(usuarioId: number): string {
+  return '@ecoreporte/perfil/' + usuarioId;
+}
+
+export function validarPerfil(perfil: Perfil): string | null {
+  if (perfil.barrio.trim().length < 2) {
+    return 'Indica un barrio de al menos 2 caracteres.';
+  }
   return null;
 }
 
-export async function guardarPerfil(perfil: Perfil): Promise<void> {
-  // Solo se puede guardar texto: convertimos el objeto a JSON
-  await AsyncStorage.setItem(CLAVE_PERFIL, JSON.stringify(perfil));
+export async function guardarPerfil(usuarioId: number, perfil: Perfil): Promise<void> {
+  const error = validarPerfil(perfil);
+  if (error) throw new Error(error);
+  await AsyncStorage.setItem(
+    clavePerfil(usuarioId),
+    JSON.stringify({ barrio: perfil.barrio.trim() })
+  );
 }
 
-export async function obtenerPerfil(): Promise<Perfil> {
-  const texto = await AsyncStorage.getItem(CLAVE_PERFIL);
-  if (texto === null) return PERFIL_VACIO; // primera vez: no hay nada guardado
-  try {
-    return { ...PERFIL_VACIO, ...JSON.parse(texto) };
-  } catch {
-    return PERFIL_VACIO; // dato corrupto: no rompemos la app
+async function migrarBarrioAnteriorUnaVez(usuarioId: number): Promise<Perfil | null> {
+  const migracionRealizada = await AsyncStorage.getItem(CLAVE_MIGRACION);
+  if (migracionRealizada === '1') return null;
+
+  const textoAnterior = await AsyncStorage.getItem(CLAVE_ANTIGUA);
+  let barrioAnterior = '';
+  if (textoAnterior) {
+    try {
+      const anterior: unknown = JSON.parse(textoAnterior);
+      if (
+        anterior !== null &&
+        typeof anterior === 'object' &&
+        'barrio' in anterior &&
+        typeof anterior.barrio === 'string'
+      ) {
+        barrioAnterior = anterior.barrio.trim();
+      }
+    } catch {
+      barrioAnterior = '';
+    }
   }
+
+  const perfil = barrioAnterior.length >= 2 ? { barrio: barrioAnterior } : PERFIL_VACIO;
+  if (perfil.barrio) {
+    await AsyncStorage.setItem(clavePerfil(usuarioId), JSON.stringify(perfil));
+  }
+  await AsyncStorage.setItem(CLAVE_MIGRACION, '1');
+  return perfil.barrio ? perfil : null;
 }
 
-export async function borrarPerfil(): Promise<void> {
-  await AsyncStorage.removeItem(CLAVE_PERFIL);
+export async function obtenerPerfil(usuarioId: number): Promise<Perfil> {
+  const guardado = await AsyncStorage.getItem(clavePerfil(usuarioId));
+  if (guardado !== null) {
+    try {
+      const perfil: unknown = JSON.parse(guardado);
+      if (
+        perfil !== null &&
+        typeof perfil === 'object' &&
+        'barrio' in perfil &&
+        typeof perfil.barrio === 'string'
+      ) {
+        return { barrio: perfil.barrio };
+      }
+    } catch {
+      return PERFIL_VACIO;
+    }
+    return PERFIL_VACIO;
+  }
+
+  return (await migrarBarrioAnteriorUnaVez(usuarioId)) ?? PERFIL_VACIO;
 }

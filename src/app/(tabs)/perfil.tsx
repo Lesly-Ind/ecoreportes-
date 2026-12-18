@@ -10,33 +10,29 @@ import {
 } from 'react-native';
 
 import { Colores } from '@/constants/colores';
-import {
-  guardarPerfil,
-  obtenerPerfil,
-  validarPerfil,
-  type Perfil,
-} from '@/storage/perfil';
+import { useSesion } from '@/context/SesionContext';
+import { obtenerPerfil, guardarPerfil, validarPerfil, type Perfil } from '@/storage/perfil';
 
 export default function PerfilScreen() {
-  const [perfil, setPerfil] = useState<Perfil>({ nombre: '', barrio: '', correo: '' });
+  const { usuario, cerrarSesion } = useSesion();
+  const [perfil, setPerfil] = useState<Perfil>({ barrio: '' });
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
   const [mensaje, setMensaje] = useState<string | null>(null);
 
   useEffect(() => {
     let activo = true;
+    if (!usuario) return;
 
     const cargarPerfil = async () => {
       try {
-        const guardado = await obtenerPerfil();
+        const guardado = await obtenerPerfil(usuario.id);
         if (activo) {
           setPerfil(guardado);
           setMensaje(null);
         }
-      } catch (e) {
-        if (activo) {
-          setMensaje(`No se pudo leer el perfil. ${String(e)}`);
-        }
+      } catch (error) {
+        if (activo) setMensaje('No se pudo leer el barrio. ' + String(error));
       } finally {
         if (activo) setCargando(false);
       }
@@ -46,28 +42,33 @@ export default function PerfilScreen() {
     return () => {
       activo = false;
     };
-  }, []);
-
-  const actualizar = (campo: keyof Perfil, valor: string) => {
-    setPerfil((actual) => ({ ...actual, [campo]: valor }));
-  };
+  }, [usuario]);
 
   const guardar = async () => {
-    const errorValidacion = validarPerfil(perfil);
-    if (errorValidacion) {
-      setMensaje(errorValidacion);
+    if (!usuario) return;
+    const error = validarPerfil(perfil);
+    if (error) {
+      setMensaje(error);
       return;
     }
 
     setGuardando(true);
     setMensaje(null);
     try {
-      await guardarPerfil(perfil);
-      setMensaje('Perfil guardado correctamente.');
-    } catch (e) {
-      setMensaje(`No se pudo guardar el perfil. ${String(e)}`);
+      await guardarPerfil(usuario.id, perfil);
+      setMensaje('Barrio guardado correctamente.');
+    } catch (error) {
+      setMensaje('No se pudo guardar el barrio. ' + String(error));
     } finally {
       setGuardando(false);
+    }
+  };
+
+  const salir = async () => {
+    try {
+      await cerrarSesion();
+    } catch (error) {
+      setMensaje('No se pudo cerrar sesión correctamente. ' + String(error));
     }
   };
 
@@ -81,52 +82,30 @@ export default function PerfilScreen() {
   }
 
   return (
-    <ScrollView
-      contentContainerStyle={styles.contenido}
-      keyboardShouldPersistTaps="handled"
-    >
+    <ScrollView contentContainerStyle={styles.contenido} keyboardShouldPersistTaps="handled">
       <Text style={styles.encabezado}>Mi perfil</Text>
-      <Text style={styles.subtitulo}>
-        Guarda tus datos para tenerlos disponibles en este dispositivo.
-      </Text>
+      <Text style={styles.subtitulo}>Datos de tu cuenta en este dispositivo.</Text>
 
       <View style={styles.formulario}>
         <Text style={styles.etiqueta}>Nombre</Text>
-        <TextInput
-          accessibilityLabel="Nombre"
-          autoCapitalize="words"
-          onChangeText={(valor) => actualizar('nombre', valor)}
-          placeholder="Tu nombre"
-          placeholderTextColor={Colores.textoSuave}
-          style={styles.entrada}
-          value={perfil.nombre}
-        />
+        <Text style={styles.dato}>{usuario?.nombre ?? ''}</Text>
+
+        <Text style={styles.etiqueta}>Correo electrónico</Text>
+        <Text style={styles.dato}>{usuario?.correo ?? ''}</Text>
 
         <Text style={styles.etiqueta}>Barrio</Text>
         <TextInput
           accessibilityLabel="Barrio"
           autoCapitalize="words"
-          onChangeText={(valor) => actualizar('barrio', valor)}
+          onChangeText={(barrio) => setPerfil({ barrio })}
           placeholder="Tu barrio"
           placeholderTextColor={Colores.textoSuave}
           style={styles.entrada}
           value={perfil.barrio}
         />
 
-        <Text style={styles.etiqueta}>Correo electrónico (opcional)</Text>
-        <TextInput
-          accessibilityLabel="Correo electrónico"
-          autoCapitalize="none"
-          keyboardType="email-address"
-          onChangeText={(valor) => actualizar('correo', valor)}
-          placeholder="nombre@correo.com"
-          placeholderTextColor={Colores.textoSuave}
-          style={styles.entrada}
-          value={perfil.correo}
-        />
-
         {mensaje ? (
-          <Text style={mensaje === 'Perfil guardado correctamente.' ? styles.exito : styles.error}>
+          <Text style={mensaje.includes('correctamente') ? styles.exito : styles.error}>
             {mensaje}
           </Text>
         ) : null}
@@ -134,13 +113,20 @@ export default function PerfilScreen() {
           accessibilityRole="button"
           disabled={guardando}
           onPress={() => void guardar()}
-          style={({ pressed }) => [styles.boton, (pressed || guardando) && styles.botonDeshabilitado]}
+          style={({ pressed }) => [styles.boton, (pressed || guardando) && styles.presionado]}
         >
           {guardando ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.textoBoton}>Guardar perfil</Text>
+            <Text style={styles.textoBoton}>Guardar barrio</Text>
           )}
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => void salir()}
+          style={({ pressed }) => [styles.botonSecundario, pressed && styles.presionado]}
+        >
+          <Text style={styles.textoBotonSecundario}>Cerrar sesión</Text>
         </Pressable>
       </View>
     </ScrollView>
@@ -178,6 +164,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
+  dato: {
+    backgroundColor: Colores.fondo,
+    borderColor: Colores.borde,
+    borderRadius: 10,
+    borderWidth: 1,
+    color: Colores.textoSuave,
+    fontSize: 15,
+    minHeight: 46,
+    overflow: 'hidden',
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
   entrada: {
     backgroundColor: Colores.fondo,
     borderColor: Colores.borde,
@@ -210,7 +208,21 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
   },
-  botonDeshabilitado: {
+  botonSecundario: {
+    alignItems: 'center',
+    backgroundColor: Colores.tarjeta,
+    borderColor: Colores.error,
+    borderRadius: 12,
+    borderWidth: 1,
+    justifyContent: 'center',
+    minHeight: 48,
+  },
+  textoBotonSecundario: {
+    color: Colores.error,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  presionado: {
     opacity: 0.65,
   },
   cargando: {

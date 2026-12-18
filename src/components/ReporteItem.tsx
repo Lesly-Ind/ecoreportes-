@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Colores } from '@/constants/colores';
 import type { Reporte } from '@/db/reportes';
+import FotoReporte from '@/components/FotoReporte';
 
 type Props = {
   reporte: Reporte;
@@ -33,6 +34,7 @@ export default function ReporteItem({ reporte, onCambiarEstado, onEliminar }: Pr
         <Text style={[styles.estado, reporte.resuelto && styles.estadoResuelto]}>
           {reporte.resuelto ? 'Resuelto' : 'Pendiente'}
         </Text>
+        {reporte.foto_uri ? <FotoReporte referencia={reporte.foto_uri} /> : null}
       </View>
       <View style={styles.acciones}>
         <Pressable

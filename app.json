@@ -33,7 +33,16 @@
           "imageWidth": 76
         }
       ],
-      "expo-sqlite"
+      "expo-sqlite",
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "EcoReporte necesita acceder a las fotos que selecciones para adjuntarlas a tus reportes.",
+          "cameraPermission": "EcoReporte necesita la cámara para fotografiar problemas ambientales.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
